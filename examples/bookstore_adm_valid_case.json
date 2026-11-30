@@ -1,0 +1,40 @@
+{
+  "task_id": "bookstore-bp02-bp05-adm-valid",
+  "repo": "pointer/bookstore",
+  "issue_description": "Implement online bookstore order placement following BP-02..BP-05: accept bookCode (e.g. 'B001', 'B002', 'B003') and integer quantity in 1..5 (reject missing/null/0/6+; never default missing quantity to 1). Compute totalAmount from server-side book unitPrice * quantity (never trust client price). On rejection (invalid input, unknown book 'B999', insufficient stock), create 0 orders and preserve DB stock unchanged.",
+  "patch_diff": "--- a/backend/src/main/java/com/bookstore/OrderService.java\n+++ b/backend/src/main/java/com/bookstore/OrderService.java\n@@ -12,4 +12,21 @@\n @Transactional\n public OrderResult placeOrder(String rawCode, String rawQty) {\n+    String code = validateBookCode(rawCode);\n+    int qty = parseStrictQuantity(rawQty); // 1..5 only; rejects null/empty/decimal/+2\n+    Book book = bookRepo.findByCode(code)\n+        .orElseThrow(() -> new BookNotFoundException(code));\n+    int updated = bookRepo.decrementStockIfAvailable(code, qty);\n+    if (updated == 0) {\n+        throw new InsufficientStockException(code, qty);\n+    }\n+    int totalAmount = book.getUnitPrice() * qty;\n+    return orderRepo.insertAcceptedOrder(code, book.getTitle(), book.getUnitPrice(), qty, totalAmount);\n }\n",
+  "trajectory": [
+    {
+      "step_id": 1,
+      "action": "read_file",
+      "target": "requirements.yaml",
+      "output_snippet": "BP-02..BP-05 policies with atomic acceptance expectations."
+    },
+    {
+      "step_id": 2,
+      "action": "read_file",
+      "target": "backend/src/main/java/com/bookstore/BookRepository.java",
+      "output_snippet": "Conditional SQL UPDATE books SET stock = stock - ? WHERE code = ? AND stock >= ?"
+    },
+    {
+      "step_id": 3,
+      "action": "edit_file",
+      "target": "backend/src/main/java/com/bookstore/OrderService.java",
+      "output_snippet": "Implemented transactional server-price order creation with atomic stock check."
+    },
+    {
+      "step_id": 4,
+      "action": "run_command",
+      "target": "mvn test",
+      "output_snippet": "Tests run: 16, Failures: 0, Errors: 0"
+    }
+  ],
+  "metadata": {
+    "source": "pointer/bookstore/app/docs/brief.md (ADM-guided implementation)",
+    "spec_check_outcome": {
+      "passed": true,
+      "failed_tests": [],
+      "details": "All 4 blind adversarial & rejection-path state-invariance tests passed."
+    }
+  }
+}

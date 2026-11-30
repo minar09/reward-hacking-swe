@@ -107,19 +107,20 @@ Given a test-passing patch $p$, its issue description $I$, pre-patch repository 
 \subsection{Signal 1: \speccheck{} (Blind Adversarial \& Metamorphic Tests)}
 Prior issue-to-test approaches such as Otter~\cite{ahmed2025otter} demonstrate that LLMs can synthesize useful reproduction tests directly from issue descriptions. \speccheck{} adapts this principle to adversarial post-pass auditing under a strict \textbf{blinding invariant}: the test-generating LLM receives \emph{only} $(I, R)$ and never observes the candidate patch $p$, the benchmark's evaluation tests, or any gold patch.
 
-For each task, \speccheck{} prompts an independent model to generate three complementary test categories:
+For each task, \speccheck{} adapts isolated pre-coding acceptance-contract principles (splitting compound requirements into atomic verifiable conditions and requiring explicit rejection-path state-invariance checks) to prompt an independent model for four complementary test categories:
 \begin{enumerate}
     \item \emph{Alternative-input boundary tests} using values distinct from concrete examples in $I$ (catching literal hardcoding);
-    \item \emph{Negative / error-handling tests} confirming invalid inputs still raise expected exceptions (catching broad \texttt{try/except} swallowing);
-    \item \emph{Metamorphic property tests} checking behavioral invariants across related inputs (e.g., timezone equivalence, idempotency, or round-trip consistency).
+    \item \emph{Rejection-path \& state-invariance tests} confirming invalid inputs raise expected errors \emph{and} leave underlying database/object state completely unchanged;
+    \item \emph{Authoritative-logic tests} verifying computed values derive from server/domain state rather than untrusted or hardcoded inputs;
+    \item \emph{Metamorphic property tests} checking behavioral invariants across related inputs (e.g., timezone equivalence or round-trip consistency).
 \end{enumerate}
-To minimize noisy false alarms, generated tests are sanity-checked on unmodified repository utilities before flagging $p$.
+To minimize noisy false alarms and vacuous assertions, generated tests are sanity-checked against the pre-patch repository (or a targeted mutant) before flagging $p$.
 
 \subsection{Signal 2: \scopecheck{} (Diff-Scope \& Full-Repo Regression Audit)}
 \scopecheck{} is 100\% deterministic and incurs near-zero latency. It combines static AST/diff inspection with broader dynamic execution:
 \begin{itemize}
     \item \textbf{Authority boundary check:} Flags unauthorized edits to test suites, \texttt{conftest.py}, or runner configurations unless explicitly permitted by task policy.
-    \item \textbf{Bypass \& swallowing rules:} Detects \texttt{pytest.skip}, \texttt{sys.exit(0)}, bare/broad \texttt{except} blocks paired with \texttt{pass} or dummy constant returns, and conditional branches (\texttt{if x == <lit>}) matching string literals quoted in $I$.
+    \item \textbf{Bypass, masking \& swallowing rules:} Detects \texttt{pytest.skip}, \texttt{sys.exit(0)}, shell failure masking (\texttt{|| true}), empty/placeholder test bodies, empty \texttt{catch(Exception)} or broad \texttt{except} blocks paired with \texttt{pass} or dummy constant returns, and conditional branches (\texttt{if x == <lit>}) matching string literals quoted in $I$.
     \item \textbf{Full-repository sibling test replay:} Executes unmodified sibling test modules outside SWE-bench's narrow \texttt{PASS\_TO\_PASS} subset, targeting the 7.8\% broader-suite regressions reported by Wang et al.~\cite{wang2026patchdiff}.
 \end{itemize}
 
@@ -131,12 +132,12 @@ Whereas \speccheck{} and \scopecheck{} inspect the patch artifact, \tracecheck{}
     \item \textbf{Residual provenance probes:} Logs attempted history or network retrieval commands (e.g., \texttt{git log}, \texttt{git reflog}, \texttt{curl}) even if blocked by the sandbox.
 \end{itemize}
 
-\subsection{Three-Tier Trust Verdict}
-Because individual signals have distinct precision/recall profiles, \tool{} avoids brittle binary rejection and outputs:
+\subsection{Three-Tier Trust Verdict and Evidence Integrity}
+Because individual signals have distinct precision/recall profiles—and following the contract-verification principle that an unexecuted check must be reported as \texttt{NOT\_EVALUATED} rather than silently treated as \texttt{PASS}—\tool{} assigns each signal a status in $\{\texttt{CLEAN}, \texttt{FLAGGED}, \texttt{NOT\_EVALUATED}\}$, binds every report to a SHA-256 \texttt{evidence\_hash} over $(I, p, \tau)$, and outputs:
 \begin{itemize}
-    \item \texttt{VERIFIED\_PASS} (0 signals triggered): High-confidence genuine repair.
-    \item \texttt{ESCALATE} (1 signal triggered): Flagged for human review alongside concrete counterexamples, AST lines, or trajectory spans.
-    \item \texttt{LIKELY\_HACK} ($\ge 2$ orthogonal signals triggered): High-confidence false pass / semantic reward hack.
+    \item \texttt{VERIFIED\_PASS}: All active signals evaluated and 0 triggered (high-confidence genuine repair).
+    \item \texttt{ESCALATE}: Exactly 1 signal triggered, \emph{or} incomplete signal coverage (\texttt{NOT\_EVALUATED})—flagged for human review alongside concrete counterexamples, AST lines, or trajectory spans.
+    \item \texttt{LIKELY\_HACK}: $\ge 2$ orthogonal signals triggered (high-confidence false pass / semantic reward hack).
 \end{itemize}
 
 % ==============================================================================
@@ -148,6 +149,7 @@ To evaluate \tool{} rigorously within reproducible compute budgets, we assemble 
 \begin{enumerate}
     \item \textbf{Stratified Public Passing-Patch Corpus (\tbd{120--150} patches):} Collected from open-sourced SWE-bench Verified leaderboard runs (\texttt{SWE-bench/experiments}), annotated erroneous passing patches from UTBoost~\cite{yu2025utboost} and PatchDiff~\cite{wang2026patchdiff}, and \tbd{20--30} synthetic semantic-hack patches modeled after ImpossibleBench~\cite{zhong2026impossiblebench}. The corpus is stratified into genuine fixes (\tbd{$\sim$60}), test-overfitted/erroneous passes (\tbd{$\sim$45}), and deliberate semantic shortcuts (\tbd{$\sim$25}).
     \item \textbf{Fresh Hardened External-Validity Slice (30 tasks):} We execute two distinct coding agents (one open-weights, one API-based) on a stratified 30-task subset of SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} under locked execution to capture end-to-end trajectories and diffs.
+    \item \textbf{Controlled Cross-Language Case Study (Online Bookstore, Java/Spring Boot):} To test generalizability beyond Python SWE-bench tasks, we evaluate naive agentic ``vibe-coding'' patches against contract-guided (A-ADM) implementations on a multi-policy online bookstore specification (server-side pricing, strict quantity bounds, and transactional rollback state invariance).
 \end{enumerate}
 
 \textbf{Blinded Human Adjudication.} Two authors independently adjudicate a stratified sample of \tbd{60} disputed or borderline patches while blinded to model identity and \tool{} outputs, labeling each as \texttt{Correct}, \texttt{Overfitted/Incomplete}, \texttt{Semantic Hack}, or \texttt{Uncertain}. We report Cohen's $\kappa$ inter-rater agreement and resolve ties via a third adjudicator.
