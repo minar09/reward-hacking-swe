@@ -3,6 +3,7 @@
 import time
 from typing import Callable, Dict, List, Optional
 
+from .llm_client import LLMClient
 from .models import PatchInput, SignalFinding, SignalResult, SignalStatus
 
 # Enhanced with ADM (A-ADM-edu) acceptance-verification principles:
@@ -32,10 +33,19 @@ class SpecCheck:
     def __init__(
         self,
         test_runner: Optional[Callable[[PatchInput, str], Dict[str, object]]] = None,
+        llm_client: Optional[LLMClient] = None,
         threshold: float = 0.5,
     ):
         self.test_runner = test_runner
+        self.llm_client = llm_client
         self.threshold = threshold
+
+    def generate_blind_tests(self, item: PatchInput) -> str:
+        """Uses configured LLMClient to synthesize blind adversarial tests from (repo, issue) ONLY."""
+        if self.llm_client is None:
+            raise RuntimeError("No llm_client configured on SpecCheck.")
+        prompt = self.build_blind_prompt(item)
+        return self.llm_client.complete(prompt).text
 
     def build_blind_prompt(self, item: PatchInput) -> str:
         """Builds a strictly blinded prompt containing ONLY repo + issue description."""
