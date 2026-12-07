@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+*.key
 .envrc
 .venv
 env/
@@ -224,3 +226,6 @@ __marimo__/
 
 # etc.
 pointer/
+~*.pptx
+~*.docx
+~*.xlsx

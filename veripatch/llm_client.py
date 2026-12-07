@@ -3,10 +3,27 @@
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import time
 import urllib.error
 import urllib.request
 from typing import Optional
+
+
+def _load_dotenv_if_present() -> None:
+    """Safely loads KEY=VALUE pairs from a local gitignored .env file without overwriting OS env."""
+    env_path = Path(".env")
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
 
 
 @dataclass
@@ -38,6 +55,7 @@ class LLMClient:
     """Supports openai, gemini, anthropic, and offline mock mode using Python stdlib only."""
 
     def __init__(self, provider: str = "mock", model: Optional[str] = None, api_key: Optional[str] = None, timeout: int = 60):
+        _load_dotenv_if_present()
         self.provider = provider.lower()
         self.timeout = timeout
         if self.provider == "openai":

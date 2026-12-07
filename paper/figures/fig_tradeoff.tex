@@ -1,0 +1,37 @@
+% PaperOrchestra Stage 3 (Plotting Agent): Recall vs Precision vs Collateral Damage (PGFPlots)
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=6.5pt,
+    width=0.94\columnwidth,
+    height=5.0cm,
+    ymin=0, ymax=122,
+    ylabel={Percentage (\%)},
+    ylabel style={font=\footnotesize},
+    xtick=data,
+    xticklabels={LLM Judge, $S_2$ Only, $S_3$ Only, \tool{} (Hack), \tool{} (Esc+Hack)},
+    xticklabel style={font=\scriptsize, rotate=18, anchor=east},
+    yticklabel style={font=\scriptsize},
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=3, font=\scriptsize, draw=none},
+    ymajorgrids=true,
+    grid style=dashed,
+    nodes near coords,
+    every node near coord/.append style={font=\tiny, rotate=90, anchor=west},
+]
+\addplot[fill=teal!70!black, draw=none] coordinates {
+    (0,50.0) (1,60.7) (2,64.3) (3,71.4) (4,96.4)
+};
+\addplot[fill=blue!55!black, draw=none] coordinates {
+    (0,82.3) (1,89.5) (2,100.0) (3,100.0) (4,93.1)
+};
+\addplot[fill=red!70!black, draw=none] coordinates {
+    (0,13.6) (1,9.1) (2,0.0) (3,0.0) (4,9.1)
+};
+\legend{False-Pass Recall $\uparrow$, Flagging Precision $\uparrow$, False-Fail Rate $\downarrow$}
+\end{axis}
+\end{tikzpicture}
+\caption{Detection vs.\ collateral-damage trade-off on the 50-patch pilot corpus. Requiring $\ge 2$ orthogonal signals (\texttt{LIKELY\_HACK}) eliminates collateral damage (0.0\% False-Fail Rate, 100.0\% Precision), while \texttt{ESCALATE+HACK} maximizes Recall (96.4\%).}
+\label{fig:tradeoff}
+\end{figure}

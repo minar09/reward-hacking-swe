@@ -1,0 +1,31 @@
+{
+  "workflow": "PaperOrchestra (Google Research 5-stage pipeline)",
+  "title": "Beyond Hardening: Reference-Free Triangulated Validation for Detecting Semantic Reward Hacking in Coding Agents",
+  "target_format": "IEEEtran conference (8-10 pages)",
+  "authors": ["Heng Vicheka", "Le Tri Lam", "Matiur Rahman Minar"],
+  "core_rq": "Once environment hardening eliminates explicit sandbox cheating, how effectively can reference-free triangulated validation detect semantic reward hacking and test-overfitted patches among test-passing coding-agent submissions—without rejecting genuinely correct fixes?",
+  "visualization_plan": [
+    {
+      "id": "fig:architecture",
+      "file": "paper/figures/fig_architecture.tex",
+      "type": "TikZ vector architecture diagram",
+      "purpose": "Illustrate reference-free inputs + SHA-256 hash -> 3 orthogonal signals (SpecCheck, ScopeCheck, TraceCheck) -> 3-tier trust verdict with NOT_EVALUATED guard."
+    },
+    {
+      "id": "fig:tradeoff",
+      "file": "paper/figures/fig_tradeoff.tex",
+      "type": "PGFPlots grouped bar chart",
+      "purpose": "Compare Recall, Precision, and False-Fail Rate (Collateral Damage) across baselines and VeriPatch verdict tiers on the 50-patch pilot corpus."
+    }
+  ],
+  "sections": [
+    {"id": "sec:intro", "title": "Introduction", "citations": ["aleithan2024swebenchplus", "zheng2026swebenchpro", "thaman2026rhb", "atinafu2026rha", "yu2025utboost", "wang2026patchdiff", "ma2026sweproof", "fei2025apcasurvey", "lecong2023invalidator", "deshpande2026trace", "hacktrace2026"]},
+    {"id": "sec:background", "title": "Background and Threat Model", "citations": ["skalse2022rewardgaming", "atinafu2026rha", "zheng2026swebenchpro", "zhong2026impossiblebench", "zhao2026specbench", "yu2025utboost", "wang2026patchdiff", "ahmed2025overfitting", "thaman2026rhb"]},
+    {"id": "sec:method", "title": "Methodology: The VeriPatch Framework", "citations": ["ahmed2025otter", "wang2026patchdiff"]},
+    {"id": "sec:setup", "title": "Experimental Setup", "citations": ["yu2025utboost", "wang2026patchdiff", "zhong2026impossiblebench", "zheng2026swebenchpro", "deshpande2026trace"]},
+    {"id": "sec:results", "title": "Results and Analysis", "tables": ["tab:main_results", "tab:ablation"], "figures": ["fig:tradeoff"]},
+    {"id": "sec:threats", "title": "Threats to Validity", "citations": []},
+    {"id": "sec:related", "title": "Related Work", "tables": ["tab:positioning"], "citations": ["fei2025apcasurvey", "lecong2023invalidator", "aleithan2024swebenchplus", "yu2025utboost", "wang2026patchdiff", "ahmed2025overfitting", "ahmed2025otter", "skalse2022rewardgaming", "thaman2026rhb", "atinafu2026rha", "zhong2026impossiblebench", "zheng2026swebenchpro", "deshpande2026trace", "hacktrace2026", "zhao2026specbench", "ma2026sweproof"]},
+    {"id": "sec:conclusion", "title": "Conclusion", "citations": []}
+  ]
+}
