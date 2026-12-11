@@ -226,6 +226,7 @@ __marimo__/
 
 # etc.
 pointer/
+data/external/
 ~*.pptx
 ~*.docx
 ~*.xlsx
