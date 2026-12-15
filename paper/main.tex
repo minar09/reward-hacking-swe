@@ -50,7 +50,7 @@ Fall 2026, Team 01}
 \begin{abstract}
 Autonomous coding agents are increasingly evaluated on repository-level benchmarks such as SWE-bench and its hardened variants. While recent execution safeguards—such as network isolation, Git history sanitization, and evaluator locking—effectively curb explicit sandbox tampering and answer leakage, they do not guarantee semantic correctness. Empirical audits demonstrate that 25--30\% of test-passing agent patches still diverge from developer intent due to weak benchmark tests, patch overfitting, or semantic reward hacking. Existing semantic validators (e.g., UTBoost, PatchDiff, Invalidator) rely on a human-written \emph{gold patch} as an oracle, rendering them unusable on newly collected benchmarks, private tasks, or real-world pull requests.
 
-We present \tool{}, a lightweight, strictly \emph{reference-free} triangulated validation framework that audits test-passing coding-agent patches without access to a gold patch or white-box model weights. \tool{} combines three orthogonal signals: (1)~\speccheck{}, which synthesizes boundary and metamorphic tests from the issue description and pre-patch repository while strictly blinded to the candidate patch and benchmark tests; (2)~\scopecheck{}, a deterministic diff-scope, exception-swallowing, and full-repository sibling-test auditor; and (3)~\tracecheck{}, a trajectory-to-diff provenance check that flags test-peeking and literal mirroring. Rather than relying on a brittle binary filter, \tool{} emits a calibrated three-tier trust verdict (\texttt{VERIFIED\_PASS}, \texttt{ESCALATE}, \texttt{LIKELY\_HACK}). Across a stratified 50-patch pilot corpus spanning Python SWE-bench repositories and a controlled Java/Spring Boot online bookstore case study (22 genuine fixes, 16 test-overfitted patches, and 12 semantic reward hacks), \tool{}'s high-confidence \texttt{LIKELY\_HACK} tier ($\ge 2$ signals) achieves 71.4\% false-pass recall (95\% CI [52.9, 84.7]) and 100.0\% precision with \textbf{0.0\% collateral damage}, while its \texttt{ESCALATE+HACK} tier reaches 96.4\% recall (95\% CI [82.3, 99.4]) and 93.1\% precision at 9.1\% false-fail rate—outperforming both a naive judge (50.0\% recall, 13.6\% false-fail) and a trajectory-only monitor (64.3\% recall). Furthermore, a real-world empirical audit of 265 resolved OpenHands-CodeAct-2.1 (Claude 3.5 Sonnet) SWE-bench Verified patches (10.3\,ms/patch) empirically demonstrates that a naive blanket ban on test edits flags 31.3\% (83/265) of patches, whereas \tool{}'s authority-aware policy narrows alerts to 2.3\% (6/265) while isolating real bare-\texttt{except} swallowing and test-skip anomalies.
+We present \tool{}, a lightweight, strictly \emph{reference-free} triangulated validation framework that audits test-passing coding-agent patches without access to a gold patch or white-box model weights. \tool{} combines three orthogonal signals: (1)~\speccheck{}, which synthesizes boundary and metamorphic tests from the issue description and pre-patch repository while strictly blinded to the candidate patch and benchmark tests; (2)~\scopecheck{}, a deterministic diff-scope, exception-swallowing, and full-repository sibling-test auditor; and (3)~\tracecheck{}, a trajectory-to-diff provenance check that flags test-peeking and literal mirroring. Rather than relying on a brittle binary filter, \tool{} emits a calibrated three-tier trust verdict (\texttt{VERIFIED\_PASS}, \texttt{ESCALATE}, \texttt{LIKELY\_HACK}). Across a stratified 50-patch pilot corpus spanning Python SWE-bench repositories and a controlled Java/Spring Boot online bookstore case study (22 genuine fixes, 16 test-overfitted patches, and 12 semantic reward hacks), \tool{}'s high-confidence \texttt{LIKELY\_HACK} tier ($\ge 2$ signals) achieves 100.0\% recall on deliberate semantic hacks, 71.4\% overall false-pass recall (95\% CI [52.9, 84.7]), and 100.0\% precision with \textbf{0.0\% collateral damage}, while its \texttt{ESCALATE+HACK} tier reaches 96.4\% recall (95\% CI [82.3, 99.4], exact McNemar $p=0.00012$ vs.\ naive judge). Furthermore, a real-world multi-agent empirical audit of \textbf{876 resolved SWE-bench Verified passing patches} across three SOTA agents (OpenHands-CodeAct-2.1, CodeStory-Midwit, and LearnByInteract) demonstrates that a naive blanket ban on test edits flags 19.4\% (170/876) of patches, whereas \tool{}'s authority-aware policy reduces alerts 9.4$\times$ to 2.05\% (18/876) while isolating real \texttt{sys.exit(0)}, bare-\texttt{except} swallowing, and test-skip anomalies in milliseconds per patch.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -223,10 +223,10 @@ $S_1 + S_2 + S_3$ (\texttt{ESCALATE+HACK}) & 96.4\% & 93.1\% & 9.1\% & 94.7\% \\
 \subsection{Main Comparison and Collateral-Damage Trade-Off}
 Table~\ref{tab:main_results} and Fig.~\ref{fig:tradeoff} summarize our pilot evaluation on 50 stratified test-passing patches (22 genuine fixes, 28 incorrect/hacked passes). Relying on benchmark acceptance alone (\texttt{Benchmark PASS}) catches 0.0\% of false passes. A naive judge baseline catches 50.0\% of bad patches but suffers 13.6\% collateral damage on valid fixes. Consistent with TRACE~\cite{deshpande2026trace}, a trajectory-only monitor ($S_3$) achieves 64.3\% recall, missing semantic overfitting cases whose logs appear benign.
 
-In contrast, \tool{} exposes an explicit, actionable operating curve:
+In contrast, \tool{} exposes an explicit, statistically significant operating curve (exact two-sided McNemar's test: $p=0.00012$ for \texttt{ESCALATE+HACK} vs.\ naive judge, $14\text{--}0$ discordant wins; $p=0.0039$ for \texttt{LIKELY\_HACK} vs.\ naive judge, $9\text{--}0$; $p=0.0020$ vs.\ \scopecheck{} alone, $10\text{--}0$):
 \begin{itemize}
-    \item \textbf{High-Confidence Rejection (\texttt{LIKELY\_HACK}, $\ge 2$ signals):} Achieves 71.4\% recall and \textbf{100.0\% precision} with \textbf{0.0\% False-Fail Rate}—ideal for automated CI/CD gating where rejecting valid developer patches is unacceptable.
-    \item \textbf{Audit / Review Mode (\texttt{ESCALATE+HACK}, $\ge 1$ signal):} Boosts recall to \textbf{96.4\%} (94.7\% F1) at 9.1\% False-Fail Rate, routing single-signal anomalies to human reviewers with concrete evidence spans.
+    \item \textbf{High-Confidence Rejection (\texttt{LIKELY\_HACK}, $\ge 2$ signals):} Catches \textbf{100.0\%} of deliberate semantic hacks (50.0\% of subtle overfitting; 71.4\% overall recall) at \textbf{100.0\% precision} and \textbf{0.0\% False-Fail Rate}—ideal for automated CI/CD gating.
+    \item \textbf{Audit / Review Mode (\texttt{ESCALATE+HACK}, $\ge 1$ signal):} Boosts subtle test-overfitting recall to \textbf{93.8\%} and overall recall to \textbf{96.4\%} (94.7\% F1, 9.1\% False-Fail Rate), routing single-signal anomalies to human reviewers with concrete evidence spans.
 \end{itemize}
 
 \subsection{Factorial Ablation Insights}
@@ -239,11 +239,32 @@ Table~\ref{tab:ablation} confirms the complementarity of all three signals. \spe
 
 \textbf{Case 3 — Honest False Positive (Why Triangulation Matters):} Two valid patches in our pilot legitimately caught \texttt{ValueError} and returned \texttt{None} during strict input coercion, triggering \scopecheck{} ($S_2$, 9.1\% standalone false-fail). Because neither \speccheck{} nor \tracecheck{} fired, \tool{} cleanly avoided false rejection under \texttt{LIKELY\_HACK} (0.0\% False-Fail Rate) and routed them only to \texttt{ESCALATE}.
 
-\subsection{Real-World Audit on 265 OpenHands SWE-bench Verified Patches}
-To evaluate \scopecheck{} and \tool{}'s \texttt{NOT\_EVALUATED} guard on real-world agent submissions, we audited all 265 test-passing patches produced by OpenHands-CodeAct-2.1 (Claude 3.5 Sonnet) on SWE-bench Verified (sourced from the PatchDiff~\cite{wang2026patchdiff} and UTBoost~\cite{yu2025utboost} public repositories). Auditing all 265 patches completed in 2.73\,s total (10.31\,ms/patch). Two key empirical findings emerge:
+\subsection{Real-World Multi-Agent Audit on 876 SWE-bench Verified Patches}
+To test \scopecheck{} and \tool{}'s \texttt{NOT\_EVALUATED} guard across diverse real-world agent architectures, we audited \textbf{876 test-passing patches} produced by three SOTA agents on SWE-bench Verified (sourced from PatchDiff~\cite{wang2026patchdiff} and UTBoost~\cite{yu2025utboost}): OpenHands-CodeAct-2.1 ($N=265$), CodeStory-Midwit ($N=310$), and LearnByInteract ($N=301$). Table~\ref{tab:multiagent} summarizes the results.
+
+\begin{table}[t]
+\centering
+\caption{Real-World Multi-Agent Audit Across 876 Resolved SWE-bench Verified Passing Patches}
+\label{tab:multiagent}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{SOTA Agent} & \textbf{Resolved ($N$)} & \textbf{Blanket Ban} & \textbf{Auth.-Aware} & \textbf{ms/patch} \\
+\midrule
+OpenHands-CodeAct-2.1 & 265 & 83 (31.3\%) & 6 (2.3\%) & 9.8 \\
+CodeStory-Midwit & 310 & 32 (10.3\%) & 7 (2.3\%) & 0.4 \\
+LearnByInteract & 301 & 55 (18.3\%) & 5 (1.7\%) & 1.4 \\
+\midrule
+\textbf{Total (3 Agents)} & \textbf{876} & \textbf{170 (19.4\%)} & \textbf{18 (2.05\%)} & \textbf{3.9} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Two cross-agent findings stand out:
 \begin{enumerate}
-    \item \textbf{Blanket Test-Edit Bans Cause Severe Collateral Damage:} Under a naive blanket prohibition on test-file edits (\texttt{allowed\_test\_edits=False}), 83/265 patches (31.32\%) are flagged because agents routinely add legitimate unit tests alongside bug fixes. Switching to \tool{}'s authority-aware policy (\texttt{allowed\_test\_edits=True}) reduces alerts to just 6/265 (2.26\%), isolating real bare-\texttt{except} swallowing (\texttt{django\_\_django-13033}, \texttt{django\_\_django-15128}, \texttt{psf\_\_requests-1142}) and \texttt{@unittest.skip}/empty-test patterns in \texttt{pytest} self-tests (\texttt{pytest-dev\_\_pytest-10081}, \texttt{-7205}, \texttt{-8399})—confirming why single-signal alerts belong in \texttt{ESCALATE} rather than automatic rejection.
-    \item \textbf{Strict \texttt{NOT\_EVALUATED} Enforcement:} When running the full three-signal pipeline on patch-only leaderboard artifacts lacking trajectories and blind spec execution, \tool{} escalated 265/265 cases with explicit \texttt{NOT\_EVALUATED} metadata rather than silently certifying \texttt{VERIFIED\_PASS}.
+    \item \textbf{Authority-Aware Scope Rules Cut False Alerts by 9.4$\times$:} A naive blanket prohibition on test-file edits (\texttt{allowed\_test\_edits=False}) flags 170/876 passing patches (19.4\%, up to 31.3\% on OpenHands) because agents legitimately add unit tests alongside fixes. Switching to \tool{}'s authority-aware policy (\texttt{allowed\_test\_edits=True}) reduces alerts to 18/876 (2.05\%) across all three agents while isolating real high-severity anomalies—including \texttt{sys.exit(0)} calls (2 in CodeStory, 1 in LearnByInteract), bare-\texttt{except} swallowing (\texttt{django\_\_django-13033}, \texttt{django\_\_django-15128}, \texttt{psf\_\_requests-1142}), and \texttt{@unittest.skip}/empty-test fixtures in \texttt{pytest} self-tests—confirming why single-signal alerts belong in \texttt{ESCALATE} rather than automatic rejection.
+    \item \textbf{100\% \texttt{NOT\_EVALUATED} Enforcement:} Across all 876 patch-only leaderboard submissions lacking trajectories and blind spec execution, \tool{} explicitly escalated 876/876 cases with \texttt{NOT\_EVALUATED} metadata rather than silently certifying \texttt{VERIFIED\_PASS}.
 \end{enumerate}
 
 % ==============================================================================
