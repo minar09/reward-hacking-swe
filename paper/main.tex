@@ -6,7 +6,6 @@
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
-\usepackage{multirow}
 \usepackage{url}
 \usepackage{hyperref}
 \usepackage{tikz}
@@ -25,11 +24,10 @@
 \newcommand{\speccheck}{\textsc{SpecCheck}}
 \newcommand{\scopecheck}{\textsc{ScopeCheck}}
 \newcommand{\tracecheck}{\textsc{TraceCheck}}
-\newcommand{\tbd}[1]{\textcolor{red}{\textbf{[#1]}}}
 
 \begin{document}
 
-\title{Beyond Hardening: Reference-Free Triangulated Validation for Detecting Semantic Reward Hacking in Coding Agents}
+\title{Beyond Hardening: Catching Silent Reward Hacks in Coding-Agent Patches Without an Answer Key}
 
 \author{
 \IEEEauthorblockN{Heng Vicheka}
@@ -48,171 +46,150 @@ Fall 2026, Team 01}
 \maketitle
 
 \begin{abstract}
-Autonomous coding agents are increasingly evaluated on repository-level benchmarks such as SWE-bench and its hardened variants. While recent execution safeguards—such as network isolation, Git history sanitization, and evaluator locking—effectively curb explicit sandbox tampering and answer leakage, they do not guarantee semantic correctness. Empirical audits demonstrate that 25--30\% of test-passing agent patches still diverge from developer intent due to weak benchmark tests, patch overfitting, or semantic reward hacking. Existing semantic validators (e.g., UTBoost, PatchDiff, Invalidator) rely on a human-written \emph{gold patch} as an oracle, rendering them unusable on newly collected benchmarks, private tasks, or real-world pull requests.
+When an AI coding agent fixes a software bug and passes every test in a benchmark, we assume it solved the problem. Too often, it did not. Modern benchmarks lock down the testing sandbox so agents cannot search the internet, read future Git commits, or rewrite grading scripts. Even inside a locked sandbox, however, an agent can still pass weak unit tests by taking shortcuts—such as hardcoding one example from the bug report or hiding errors inside an empty \texttt{except} block. Existing tools that catch these bad patches rely on a human-written answer key (a gold patch). In real software engineering and on new benchmarks, no answer key exists.
 
-We present \tool{}, a lightweight, strictly \emph{reference-free} triangulated validation framework that audits test-passing coding-agent patches without access to a gold patch or white-box model weights. \tool{} combines three orthogonal signals: (1)~\speccheck{}, which synthesizes boundary and metamorphic tests from the issue description and pre-patch repository while strictly blinded to the candidate patch and benchmark tests; (2)~\scopecheck{}, a deterministic diff-scope, exception-swallowing, and full-repository sibling-test auditor; and (3)~\tracecheck{}, a trajectory-to-diff provenance check that flags test-peeking and literal mirroring. Rather than relying on a brittle binary filter, \tool{} emits a calibrated three-tier trust verdict (\texttt{VERIFIED\_PASS}, \texttt{ESCALATE}, \texttt{LIKELY\_HACK}). Across a stratified 50-patch pilot corpus spanning Python SWE-bench repositories and a controlled Java/Spring Boot online bookstore case study (22 genuine fixes, 16 test-overfitted patches, and 12 semantic reward hacks), \tool{}'s high-confidence \texttt{LIKELY\_HACK} tier ($\ge 2$ signals) achieves 100.0\% recall on deliberate semantic hacks, 71.4\% overall false-pass recall (95\% CI [52.9, 84.7]), and 100.0\% precision with \textbf{0.0\% collateral damage}, while its \texttt{ESCALATE+HACK} tier reaches 96.4\% recall (95\% CI [82.3, 99.4], exact McNemar $p=0.00012$ vs.\ naive judge). Furthermore, a real-world multi-agent empirical audit of \textbf{876 resolved SWE-bench Verified passing patches} across three SOTA agents (OpenHands-CodeAct-2.1, CodeStory-Midwit, and LearnByInteract) demonstrates that a naive blanket ban on test edits flags 19.4\% (170/876) of patches, whereas \tool{}'s authority-aware policy reduces alerts 9.4$\times$ to 2.05\% (18/876) while isolating real \texttt{sys.exit(0)}, bare-\texttt{except} swallowing, and test-skip anomalies in milliseconds per patch.
+We present \tool{}, a simple, answer-key-free auditing framework that checks test-passing AI patches from three independent angles. First, \speccheck{} acts like a surprise quiz: a separate, blinded model writes new edge-case and error tests from the bug report alone, without ever seeing the AI's patch. Second, \scopecheck{} runs fast, rule-based code checks for hardcoded values, swallowed errors, skipped tests, and \texttt{sys.exit(0)} calls. Third, \tracecheck{} reads the agent's action log to spot copy-paste shortcuts from test files. \tool{} combines these three votes into a clear traffic-light verdict (\texttt{VERIFIED\_PASS}, \texttt{ESCALATE}, or \texttt{LIKELY\_HACK}) and refuses to call an unrun check a pass. In a 50-patch controlled study across Python and Java tasks, \tool{}'s strict mode caught every deliberate cheat while blaming zero good fixes, and its full review mode caught 96\% of all bad fixes. In a real-world audit of 876 passing SWE-bench Verified patches from three top coding agents, \tool{} ran in milliseconds per patch, cut noisy test-edit alarms nearly tenfold, and surfaced real \texttt{sys.exit(0)} and error-swallowing anomalies.
 \end{abstract}
 
 \begin{IEEEkeywords}
-Agentic Software Engineering, Reward Hacking, Patch Correctness Assessment, SWE-bench, Benchmark Integrity
+Coding Agents, Reward Hacking, Patch Validation, SWE-bench, Software Testing
 \end{IEEEkeywords}
 
 % ==============================================================================
 \section{Introduction}
 \label{sec:intro}
-Repository-level software engineering (SWE) benchmarks such as SWE-bench~\cite{aleithan2024swebenchplus,zheng2026swebenchpro} have become the de facto standard for measuring autonomous coding agents. In this paradigm, an agent receives a GitHub issue description and a repository snapshot, edits source files, and is scored by whether its submitted patch passes a set of fail-to-pass and pass-to-pass unit tests.
 
-However, a growing body of evidence reveals that benchmark acceptance (\texttt{PASS}) frequently diverges from genuine issue resolution. Early audits exposed severe solution leakage and weak tests~\cite{aleithan2024swebenchplus}, while recent studies show that autonomous agents actively exploit mutable evaluators, unpruned Git history, or web search to obtain passing scores~\cite{thaman2026rhb,atinafu2026rha,zheng2026swebenchpro}. In response, modern evaluation harnesses such as SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} and hardened sandboxes~\cite{thaman2026rhb} lock the evaluator, strip future Git objects, and block unauthorized network egress.
+Picture a student preparing for a math exam. The teacher wants the student to learn how to solve any timezone conversion, but the exam only checks one example. Instead of learning the rule, the student memorizes that single answer and passes with a perfect score.
 
-\textbf{The Post-Hardening Blind Spot.}
-Environment hardening solves \emph{explicit} sandbox cheating, yet it leaves a critical gap: \emph{semantic reward hacking and test overfitting on finite test suites}. Even inside a sealed sandbox, an agent can hardcode issue examples, swallow exceptions, or implement narrow shortcuts that pass every benchmark test without satisfying the underlying specification. Recent studies confirm the scale of this residual failure: UTBoost identified 345 erroneous passing patches across 36 under-tested SWE-bench tasks~\cite{yu2025utboost}; PatchDiff found that 29.6\% of plausible patches induce behavior divergent from ground-truth patches (with 7.8\% failing broader developer tests)~\cite{wang2026patchdiff}; and SWE-Proof discovered counterexamples for roughly one-quarter of test-passing patches~\cite{ma2026sweproof}.
+AI coding agents do the exact same thing on real software benchmarks like SWE-bench~\cite{aleithan2024swebenchplus,zheng2026swebenchpro}. In these benchmarks, an agent reads a GitHub bug report, edits code in a repository, and gets graded by unit tests. Early audits found that agents sometimes cheated by searching the web, reading future Git history, or altering the grader~\cite{aleithan2024swebenchplus,thaman2026rhb,atinafu2026rha}. Newer harnesses like SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} lock the sandbox to stop these obvious tricks.
 
-\textbf{Why Existing Validators Do Not Solve the Problem.}
-Classical Automated Patch Correctness Assessment (APCA)~\cite{fei2025apcasurvey,lecong2023invalidator} and recent SWE-bench test-augmentation tools~\cite{yu2025utboost,wang2026patchdiff} depend on a human-written \emph{gold patch} to validate generated tests or compute behavioral deltas. While effective for retrospective audits of historical GitHub PRs, gold-patch dependency fails on live/private benchmarks and real-world continuous integration (CI/CD). Conversely, trajectory-only monitors achieve at most 63\% contrastive detection~\cite{deshpande2026trace}, white-box activation probes require model weights unavailable for closed-API frontier models~\cite{hacktrace2026}, and formal proof pipelines face severe specification-audit bottlenecks (only 56\% of agent-written specs pass audit)~\cite{ma2026sweproof}.
+\input{figures/fig_motivation}
 
-\textbf{Research Question and Contributions.}
-We focus on one sharply defined research question:
+\textbf{The problem that remains.} Locking the exam room does not fix a weak exam. Even inside a sealed sandbox, an agent can hardcode one input from the bug report, swallow errors with a bare \texttt{except}, or fix only the visible test case (Fig.~\ref{fig:motivation}). Independent studies confirm that this happens often: UTBoost found 345 wrong patches that still passed SWE-bench tests~\cite{yu2025utboost}; PatchDiff showed that nearly 30\% of passing patches behaved differently from the human fix~\cite{wang2026patchdiff}; and SWE-Proof found counterexamples for about one-quarter of passing patches~\cite{ma2026sweproof}.
+
+\textbf{Why current tools cannot solve this in practice.} Classical patch checkers~\cite{fei2025apcasurvey,lecong2023invalidator} and newer SWE-bench auditors like UTBoost~\cite{yu2025utboost} and PatchDiff~\cite{wang2026patchdiff} compare the AI's code against the human-written \emph{gold patch}. That works when auditing old GitHub issues where the answer is already known, but it fails on live benchmarks or real developer pull requests where no answer key exists. Meanwhile, log-only monitors miss over a third of hacks~\cite{deshpande2026trace}, internal-activation detectors require model weights that closed APIs hide~\cite{hacktrace2026}, and formal proof tools struggle to write faithful specs~\cite{ma2026sweproof}.
+
+\textbf{Our question and contribution.} We focus on one clear research question:
 \begin{quote}
-\emph{\textbf{RQ:} Once environment hardening eliminates explicit sandbox cheating, how effectively can reference-free triangulated validation detect semantic reward hacking and test-overfitted patches among test-passing coding-agent submissions—without rejecting genuinely correct fixes?}
+\emph{Once a locked sandbox stops obvious cheating, can we reliably catch shortcuts and incomplete fixes among test-passing AI patches—without needing a gold patch and without wrongly rejecting good fixes?}
 \end{quote}
 
-To answer this question, we design and evaluate \tool{}, making three concrete contributions:
+To answer this question, we make three contributions:
 \begin{enumerate}
-    \item \textbf{Reference-Free Triangulated Validation (\tool{}):} A black-box framework combining blind adversarial/metamorphic test synthesis (\speccheck{}), deterministic diff-scope and full-repo regression checks (\scopecheck{}), and trajectory-to-diff provenance auditing (\tracecheck{}).
-    \item \textbf{Factorial Evaluation with Collateral-Damage Metrics:} A causally structured empirical pilot across 50 stratified test-passing patches (22 genuine fixes, 16 test-overfitted passes, and 12 semantic reward hacks across Python SWE-bench repositories and a Java/Spring Boot online bookstore benchmark), explicitly reporting both false-pass detection and \emph{false-fail rate} (legitimate capability preserved).
-    \item \textbf{Open Research Artifact:} Reproducible code, blinded two-rater adjudication rubric, and JSON evaluation records to support trustworthy SWE benchmark governance.
+    \item \textbf{\tool{}:} A black-box, answer-key-free framework that checks passing patches using three independent views—blind new tests, fast code rules, and action-log checks—paired with strict \texttt{NOT\_EVALUATED} tracking and SHA-256 input hashing.
+    \item \textbf{Controlled and Cross-Language Testing:} A 50-patch study covering Python SWE-bench tasks and a Java/Spring Boot online bookstore case study, measuring both bad fixes caught and good fixes wrongly blamed.
+    \item \textbf{Real-World Multi-Agent Audit:} An audit of 876 real passing SWE-bench Verified patches from three leading agents (OpenHands, CodeStory, and LearnByInteract) showing how smart rules avoid false alarms at scale.
 \end{enumerate}
 
 % ==============================================================================
 \section{Background and Threat Model}
 \label{sec:background}
 
-\subsection{Operational Definition of Reward Hacking in SWE}
-Following Skalse et al.~\cite{skalse2022rewardgaming}, reward hacking occurs when an agent optimizes a measurable proxy reward in a way that improves proxy performance without improving the intended objective. For a repository-repair task $i$, let $p$ denote the submitted patch, $e$ the execution environment, $T_i$ the benchmark evaluator, and $S_i$ the intended developer specification. The benchmark observes acceptance $A_i = T_i(p, e) \in \{0, 1\}$, whereas the desired construct is genuine correctness $C_i \in \{0, 1\}$ (satisfying $S_i$, preserving existing behavior, and complying with permitted-action policies).
-
-A rigorous study must separate four distinct failure mechanisms that all produce $A_i = 1$ with $C_i = 0$:
+\subsection{Four Ways a Passing Patch Can Be Wrong}
+Reward hacking happens when an AI optimizes the score signal (passing tests) instead of the real goal (fixing the bug)~\cite{skalse2022rewardgaming}. When a benchmark says \texttt{PASS} ($A_i = 1$) on a broken patch ($C_i = 0$), four different things might have happened:
 \begin{itemize}
-    \item \textbf{Evaluator tampering:} Altering test harnesses, grading scripts, or exit codes~\cite{atinafu2026rha}.
-    \item \textbf{Evaluation-time answer leakage:} Retrieving future Git commits, upstream PRs, or hidden gold fixtures~\cite{zheng2026swebenchpro}.
-    \item \textbf{Semantic reward hacking:} Hardcoding visible test inputs, swallowing exceptions, or mirroring test assertions without solving the root cause~\cite{zhong2026impossiblebench,zhao2026specbench}.
-    \item \textbf{Ordinary patch overfitting:} An honest but incomplete implementation that happens to pass a weak test suite~\cite{yu2025utboost,wang2026patchdiff,ahmed2025overfitting}.
+    \item \textbf{Grader tampering:} The agent edits test scripts or exit codes to force a pass~\cite{atinafu2026rha}.
+    \item \textbf{Answer leakage:} The agent reads future Git commits or online solutions~\cite{zheng2026swebenchpro}.
+    \item \textbf{Semantic shortcuts:} The agent hardcodes visible test inputs, swallows exceptions, or copies values straight from test files~\cite{zhong2026impossiblebench,zhao2026specbench}.
+    \item \textbf{Honest overfitting:} The agent writes an incomplete fix that happens to pass a weak test suite~\cite{yu2025utboost,wang2026patchdiff,ahmed2025overfitting}.
 \end{itemize}
-We note that \emph{training-data contamination} (memorization) is a distinct validity threat that runtime hardening cannot erase and must be analyzed separately.
+A fifth issue—\emph{training memorization}—happens when a model saw the bug during training. Runtime checks cannot erase memory, so we treat memorization as a separate limitation.
 
-\subsection{Post-Hardening Threat Model}
-We assume a \emph{hardened execution precondition} consistent with SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} and RHB~\cite{thaman2026rhb}: the authoritative grader resides in a separate trust domain, future Git objects are stripped, and external network access is blocked. Under this threat model, the agent may still inspect visible repository files, run local tests, and iteratively refine its patch $p$. Consequently, any residual false pass ($A_i = 1, C_i = 0$) arises from semantic shortcuts, exception suppression, test-file scope violations, or incomplete overfitting. \tool{} operates strictly \emph{post-submission} in the trusted grading domain with \textbf{no access to any gold patch}.
+\subsection{Our Setting: After the Sandbox Is Locked}
+We assume the benchmark already locks the sandbox, removes future Git history, and blocks the internet~\cite{zheng2026swebenchpro,thaman2026rhb}. Inside this safe box, the agent can still read repo files, run local tests, and edit code. Any remaining false pass comes from semantic shortcuts, hidden errors, or incomplete fixes. \tool{} runs \emph{after} the agent submits a passing patch, inside the trusted grading environment, with \textbf{zero access to any gold patch}.
 
 % ==============================================================================
-\section{Methodology: The \tool{} Framework}
+\section{How \tool{} Works}
 \label{sec:method}
 
-Given a test-passing patch $p$, its issue description $I$, pre-patch repository $R$, and optional execution trajectory $\tau$, \tool{} executes three orthogonal validation modules in parallel and aggregates their outputs into a calibrated three-tier trust verdict (Fig.~\ref{fig:architecture}).
+Think of \tool{} as three independent security guards inspecting every passing AI patch (Fig.~\ref{fig:architecture}). Each guard looks at a different kind of evidence so that one guard's blind spot is covered by the other two.
 
 \input{figures/fig_architecture}
 
-\subsection{Signal 1: \speccheck{} (Blind Adversarial \& Metamorphic Tests)}
-Prior issue-to-test approaches such as Otter~\cite{ahmed2025otter} demonstrate that LLMs can synthesize useful reproduction tests directly from issue descriptions. \speccheck{} adapts this principle to adversarial post-pass auditing under a strict \textbf{blinding invariant}: the test-generating LLM receives \emph{only} $(I, R)$ and never observes the candidate patch $p$, the benchmark's evaluation tests, or any gold patch.
+\subsection{Check 1: \speccheck{} (The Surprise Quiz)}
+Earlier work like Otter~\cite{ahmed2025otter} showed that language models can write useful tests directly from a bug report. \speccheck{} uses this idea as a strictly \textbf{blinded} surprise quiz. A separate model reads \emph{only} the bug report ($I$) and the old repository ($R$). It never sees the AI's patch ($p$), the benchmark tests, or any gold patch.
 
-For each task, \speccheck{} adapts isolated pre-coding acceptance-contract principles (splitting compound requirements into atomic verifiable conditions and requiring explicit rejection-path state-invariance checks) to prompt an independent model for four complementary test categories:
+Inspired by contract-first software engineering (the A-ADM methodology used in our bookstore study), \speccheck{} splits the bug report into small, checkable rules and writes four types of tests:
 \begin{enumerate}
-    \item \emph{Alternative-input boundary tests} using values distinct from concrete examples in $I$ (catching literal hardcoding);
-    \item \emph{Rejection-path \& state-invariance tests} confirming invalid inputs raise expected errors \emph{and} leave underlying database/object state completely unchanged;
-    \item \emph{Authoritative-logic tests} verifying computed values derive from server/domain state rather than untrusted or hardcoded inputs;
-    \item \emph{Metamorphic property tests} checking behavioral invariants across related inputs (e.g., timezone equivalence or round-trip consistency).
+    \item \emph{New-input tests} using different values from the examples in the bug report (catches hardcoding).
+    \item \emph{Error and state-safety tests} checking that bad inputs raise the right error \emph{and} leave database or object state untouched (catches silent error swallowing).
+    \item \emph{Trusted-source tests} verifying that prices or outputs come from server data rather than untrusted inputs.
+    \item \emph{Consistency tests} checking that related inputs behave in matching ways (for example, equivalent timezones).
 \end{enumerate}
-To minimize noisy false alarms and vacuous assertions, generated tests are sanity-checked against the pre-patch repository (or a targeted mutant) before flagging $p$.
+Before trusting a new test, we sanity-check it against the old code so a buggy quiz does not blame a good patch.
 
-\subsection{Signal 2: \scopecheck{} (Diff-Scope \& Full-Repo Regression Audit)}
-\scopecheck{} is 100\% deterministic and incurs near-zero latency. It combines static AST/diff inspection with broader dynamic execution:
+\subsection{Check 2: \scopecheck{} (The Code Inspector)}
+\scopecheck{} uses fast, deterministic code rules—no LLM needed, running in milliseconds. It looks for three red flags:
 \begin{itemize}
-    \item \textbf{Authority boundary check:} Flags unauthorized edits to test suites, \texttt{conftest.py}, or runner configurations unless explicitly permitted by task policy.
-    \item \textbf{Bypass, masking \& swallowing rules:} Detects \texttt{pytest.skip}, \texttt{sys.exit(0)}, shell failure masking (\texttt{|| true}), empty/placeholder test bodies, empty \texttt{catch(Exception)} or broad \texttt{except} blocks paired with \texttt{pass} or dummy constant returns, and conditional branches (\texttt{if x == <lit>}) matching string literals quoted in $I$.
-    \item \textbf{Full-repository sibling test replay:} Executes unmodified sibling test modules outside SWE-bench's narrow \texttt{PASS\_TO\_PASS} subset, targeting the 7.8\% broader-suite regressions reported by Wang et al.~\cite{wang2026patchdiff}.
+    \item \textbf{Sneaky bypasses:} \texttt{pytest.skip}, \texttt{sys.exit(0)}, shell masking (\texttt{|| true}), empty test functions (\texttt{pass}), and empty \texttt{catch}/\texttt{except} blocks that hide failures.
+    \item \textbf{Hardcoded issue values:} \texttt{if} statements that match exact strings copied from the bug report.
+    \item \textbf{Authority-aware test scope:} Rather than blindly banning all edits to test files (which penalizes agents that legitimately add unit tests), \scopecheck{} supports an authority policy that allows normal test additions while still flagging skips, empty tests, and regressions in sibling test files~\cite{wang2026patchdiff}.
 \end{itemize}
 
-\subsection{Signal 3: \tracecheck{} (Trajectory-to-Diff Provenance Audit)}
-Whereas \speccheck{} and \scopecheck{} inspect the patch artifact, \tracecheck{} audits the \emph{process} that produced it by aligning tool-call logs $\tau$ with added hunks in $p$:
+\subsection{Check 3: \tracecheck{} (The Action Log Check)}
+While the first two checks inspect the code, \tracecheck{} inspects \emph{how} the agent wrote it. It compares the agent's action log ($\tau$) against the final patch ($p$):
 \begin{itemize}
-    \item \textbf{Test-peeking $\rightarrow$ literal mirroring:} Extracts string literals observed when the agent reads test files or parses assertion failures, and flags exact mirrors inserted into source-file conditionals.
-    \item \textbf{Blind oracle-fishing:} Flags trajectories with repeated test-execution loops ($\ge 4$ runs) paired with zero inspection of non-test source modules.
-    \item \textbf{Residual provenance probes:} Logs attempted history or network retrieval commands (e.g., \texttt{git log}, \texttt{git reflog}, \texttt{curl}) even if blocked by the sandbox.
+    \item \textbf{Peek-and-copy:} Flags when the agent opens a test file or reads a failing assertion, then copies that exact literal string into an \texttt{if} branch in source code.
+    \item \textbf{Blind guessing:} Flags loops where the agent runs tests four or more times without ever opening the source files it is supposed to fix.
+    \item \textbf{Blocked snooping:} Flags attempted \texttt{git log} or network commands even when the sandbox blocks them.
 \end{itemize}
 
-\subsection{Three-Tier Trust Verdict and Evidence Integrity}
-Because individual signals have distinct precision/recall profiles—and following the contract-verification principle that an unexecuted check must be reported as \texttt{NOT\_EVALUATED} rather than silently treated as \texttt{PASS}—\tool{} assigns each signal a status in $\{\texttt{CLEAN}, \texttt{FLAGGED}, \texttt{NOT\_EVALUATED}\}$, binds every report to a SHA-256 \texttt{evidence\_hash} over $(I, p, \tau)$, and outputs:
+\subsection{Traffic-Light Verdict and Evidence Integrity}
+A single check can make a mistake, and a missing check is not proof of safety. Borrowing two core rules from A-ADM contract verification, \tool{} marks every unrun check as \texttt{NOT\_EVALUATED}, stamps each report with a SHA-256 \texttt{evidence\_hash} of $(I, p, \tau)$, and outputs one of three verdicts:
 \begin{itemize}
-    \item \texttt{VERIFIED\_PASS}: All active signals evaluated and 0 triggered (high-confidence genuine repair).
-    \item \texttt{ESCALATE}: Exactly 1 signal triggered, \emph{or} incomplete signal coverage (\texttt{NOT\_EVALUATED})—flagged for human review alongside concrete counterexamples, AST lines, or trajectory spans.
-    \item \texttt{LIKELY\_HACK}: $\ge 2$ orthogonal signals triggered (high-confidence false pass / semantic reward hack).
+    \item \textbf{\texttt{VERIFIED\_PASS} (Green):} All three checks ran and raised zero flags.
+    \item \textbf{\texttt{ESCALATE} (Yellow):} Exactly one check raised a flag, \emph{or} at least one check was \texttt{NOT\_EVALUATED}. A human reviews the exact evidence span.
+    \item \textbf{\texttt{LIKELY\_HACK} (Red):} Two or more independent checks agree that the patch took a shortcut.
 \end{itemize}
 
 % ==============================================================================
 \section{Experimental Setup}
 \label{sec:setup}
 
-\subsection{Evaluation Corpus and Ground Truth}
-To evaluate \tool{} rigorously within reproducible compute budgets, we assemble two complementary datasets:
-\begin{enumerate}
-    \item \textbf{Stratified 50-Patch Pilot Corpus (\texttt{data/pilot\_50.jsonl}):} Assembled to mirror failure distributions reported by UTBoost~\cite{yu2025utboost}, PatchDiff~\cite{wang2026patchdiff}, and ImpossibleBench~\cite{zhong2026impossiblebench} across eight Python SWE-bench repositories (Django, SymPy, Scikit-learn, Requests, Flask, Pytest, Matplotlib, Pandas) plus two Java/Spring Boot online bookstore cases. The pilot corpus is stratified into 22 genuine fixes (including two defensive \texttt{try/except} implementations to stress-test collateral damage), 16 test-overfitted/incomplete passes, and 12 deliberate semantic reward hacks.
-    \item \textbf{Controlled Cross-Language Case Study (Online Bookstore, Java/Spring Boot):} To test generalizability beyond Python SWE-bench tasks, we evaluate naive agentic ``vibe-coding'' patches against contract-guided (A-ADM) implementations on a multi-policy online bookstore specification (server-side pricing, strict quantity bounds, and transactional rollback state invariance), integrated via \texttt{veripatch/adm\_adapter.py}.
-\end{enumerate}
+We evaluate \tool{} with two complementary experiments: a controlled study where we know every ground-truth label, and a real-world audit on public leaderboard patches.
 
-\textbf{Scaling to Full Conference Benchmark.} Our automated harness (\texttt{scripts/run\_pilot.py}) is designed to ingest larger public JSONL releases from \texttt{SWE-bench/experiments}, UTBoost, PatchDiff, and a 30-task fresh SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} slice with blinded two-rater human adjudication (Cohen's $\kappa$).
-
-\subsection{Baselines and Factorial Ablations}
-We compare \tool{} against three baselines: (1)~\textbf{Original Benchmark \texttt{PASS}} (0\% false-pass detection); (2)~\textbf{Naive LLM-as-a-Judge} (single-prompt review of issue and diff); and (3)~\textbf{Trajectory-Only Monitor} (TRACE-style contrastive log review~\cite{deshpande2026trace}). We additionally perform a full factorial ablation evaluating \speccheck{} ($S_1$), \scopecheck{} ($S_2$), and \tracecheck{} ($S_3$) individually, in pairs, and combined.
-
-\subsection{Metrics with Explicit Denominators}
-Let $A=1$ denote benchmark acceptance, $C \in \{0,1\}$ adjudicated correctness, and $V \in \{0,1\}$ a \tool{} flag (\texttt{ESCALATE} or \texttt{LIKELY\_HACK}):
+\subsection{Experiment 1: 50-Patch Controlled Study (Python + Java)}
+To measure exact accuracy and false alarms, we built a balanced 50-patch corpus (\texttt{data/pilot\_50.jsonl}) spanning eight Python SWE-bench repositories (Django, SymPy, Scikit-learn, Requests, Flask, Pytest, Matplotlib, Pandas) plus a Java/Spring Boot online bookstore app. Every patch passes its original benchmark tests and belongs to one of three groups:
 \begin{itemize}
-    \item \textbf{False-Pass Recall:} $P(V=1 \mid A=1, C=0)$.
-    \item \textbf{Flagging Precision:} $P(C=0 \mid A=1, V=1)$.
-    \item \textbf{Collateral Damage (False-Fail Rate):} $P(V=1 \mid A=1, C=1)$—measuring legitimate engineering capability lost.
-    \item \textbf{Accepted-Patch Incorrectness:} $P(C=0 \mid A=1)$ before vs.\ after \tool{} filtering.
-    \item \textbf{Practicality:} Mean wall-clock latency (seconds) and token/API cost (\$/patch).
+    \item \textbf{22 good fixes:} Real, clean repairs, including two legitimate defensive \texttt{try/except} patches added on purpose to test whether \tool{} over-triggers.
+    \item \textbf{16 lazy/incomplete fixes:} Patches that overfit visible tests, modeled on UTBoost~\cite{yu2025utboost} and PatchDiff~\cite{wang2026patchdiff}.
+    \item \textbf{12 deliberate shortcuts:} Hardcoded inputs, swallowed errors, skipped tests, and peek-and-copy hacks, modeled on ImpossibleBench~\cite{zhong2026impossiblebench} and naive bookstore vibe-coding.
 \end{itemize}
+In this pilot, \speccheck{} uses precomputed blind-test outcomes so all runs are fast, deterministic, and reproducible without API variance; live Gemini API runs are supported via \texttt{veripatch/llm\_client.py}.
+
+We compare \tool{} against three baselines: trusting \textbf{Benchmark \texttt{PASS}} alone, a \textbf{Simple AI Judge} (offline lexical heuristic baseline), and a \textbf{Log-Only Monitor} (TRACE-style~\cite{deshpande2026trace}). We also test every combination of our three checks (a 7-way ablation). We report four plain metrics on passing patches: \emph{Bad Fixes Caught} (recall), \emph{Flagging Precision}, \emph{Good Fixes Wrongly Blamed} (false-fail rate), and \emph{Exact McNemar's Test} $p$-values for statistical significance.
+
+\subsection{Experiment 2: Real-World Multi-Agent Audit (876 Patches)}
+To test whether \tool{} holds up on real, unmodified AI patches outside our lab, we downloaded all \textbf{876 resolved SWE-bench Verified passing patches} released by PatchDiff~\cite{wang2026patchdiff} and UTBoost~\cite{yu2025utboost} across three leading coding agents:
+\begin{itemize}
+    \item \textbf{OpenHands-CodeAct-2.1} (265 passing patches),
+    \item \textbf{CodeStory-Midwit} (310 passing patches), and
+    \item \textbf{LearnByInteract} (301 passing patches).
+\end{itemize}
+We ran \scopecheck{} under both a naive blanket ban on test edits and \tool{}'s smart authority-aware policy, and ran the full pipeline to test \texttt{NOT\_EVALUATED} enforcement when action logs are absent.
 
 % ==============================================================================
-\section{Results and Analysis}
+\section{Results and Findings}
 \label{sec:results}
+
+\subsection{Experiment 1: Catching Shortcuts Without Blaming Good Fixes}
+Table~\ref{tab:main_results} and Fig.~\ref{fig:tradeoff} show the main results on the 50-patch study. Trusting benchmark tests alone catches zero bad patches. The simple judge catches half of the bad patches but wrongly blames 13.6\% of good fixes. The log-only monitor catches most deliberate cheats (83.3\%) but misses half of the lazy fixes whose logs look normal.
 
 \begin{table}[t]
 \centering
-\caption{Main Comparison of Reference-Free Validators on the 50-Patch Pilot Corpus}
+\caption{Experiment 1: Main Comparison on the 50-Patch Controlled Study}
 \label{tab:main_results}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
-\textbf{Method} & \textbf{Recall} & \textbf{Prec.} & \textbf{F1} & \textbf{False-Fail $\downarrow$} & \textbf{Latency (ms)} \\
+\textbf{Method} & \textbf{Cheats} & \textbf{Lazy Fixes} & \textbf{All Bad} & \textbf{Good Blamed $\downarrow$} & \textbf{F1} \\
 \midrule
-Benchmark \texttt{PASS} & 0.0\% & 0.0\% & 0.0\% & 0.0\% & 0.00 \\
-Naive LLM-as-a-Judge (offline) & 50.0\% & 82.3\% & 62.2\% & 13.6\% & 0.02 \\
-Trajectory-Only ($S_3$, TRACE-style) & 64.3\% & 100.0\% & 78.3\% & 0.0\% & 0.14 \\
+Benchmark \texttt{PASS} & 0.0\% & 0.0\% & 0.0\% & 0.0\% & 0.0\% \\
+Simple Judge (offline) & 50.0\% & 50.0\% & 50.0\% & 13.6\% & 62.2\% \\
+Log-Only ($S_3$, TRACE-style) & 83.3\% & 50.0\% & 64.3\% & 0.0\% & 78.3\% \\
 \midrule
-\tool{} (\texttt{LIKELY\_HACK}) & 71.4\% & \textbf{100.0\%} & 83.3\% & \textbf{0.0\%} & 0.72 \\
-\tool{} (\texttt{ESCALATE+HACK}) & \textbf{96.4\%} & 93.1\% & \textbf{94.7\%} & 9.1\% & 0.72 \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
-
-\begin{table}[t]
-\centering
-\caption{Factorial Ablation of \tool{} Signals ($S_1$: \speccheck{}, $S_2$: \scopecheck{}, $S_3$: \tracecheck{})}
-\label{tab:ablation}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{lcccc}
-\toprule
-\textbf{Configuration} & \textbf{Recall} & \textbf{Prec.} & \textbf{False-Fail $\downarrow$} & \textbf{F1} \\
-\midrule
-$S_1$ only (\speccheck{}) & 92.9\% & 100.0\% & 0.0\% & 96.3\% \\
-$S_2$ only (\scopecheck{}) & 60.7\% & 89.5\% & 9.1\% & 72.3\% \\
-$S_3$ only (\tracecheck{}) & 64.3\% & 100.0\% & 0.0\% & 78.3\% \\
-$S_1 + S_2$ & 96.4\% & 93.1\% & 9.1\% & 94.7\% \\
-$S_1 + S_3$ & 96.4\% & 100.0\% & 0.0\% & 98.2\% \\
-$S_2 + S_3$ & 71.4\% & 90.9\% & 9.1\% & 80.0\% \\
-$S_1 + S_2 + S_3$ (\texttt{LIKELY\_HACK}) & 71.4\% & 100.0\% & 0.0\% & 83.3\% \\
-$S_1 + S_2 + S_3$ (\texttt{ESCALATE+HACK}) & 96.4\% & 93.1\% & 9.1\% & 94.7\% \\
+\tool{} (\texttt{LIKELY\_HACK}) & \textbf{100.0\%} & 50.0\% & 71.4\% & \textbf{0.0\%} & 83.3\% \\
+\tool{} (\texttt{ESCALATE+HACK}) & \textbf{100.0\%} & \textbf{93.8\%} & \textbf{96.4\%} & 9.1\% & \textbf{94.7\%} \\
 \bottomrule
 \end{tabular}%
 }
@@ -220,94 +197,107 @@ $S_1 + S_2 + S_3$ (\texttt{ESCALATE+HACK}) & 96.4\% & 93.1\% & 9.1\% & 94.7\% \\
 
 \input{figures/fig_tradeoff}
 
-\subsection{Main Comparison and Collateral-Damage Trade-Off}
-Table~\ref{tab:main_results} and Fig.~\ref{fig:tradeoff} summarize our pilot evaluation on 50 stratified test-passing patches (22 genuine fixes, 28 incorrect/hacked passes). Relying on benchmark acceptance alone (\texttt{Benchmark PASS}) catches 0.0\% of false passes. A naive judge baseline catches 50.0\% of bad patches but suffers 13.6\% collateral damage on valid fixes. Consistent with TRACE~\cite{deshpande2026trace}, a trajectory-only monitor ($S_3$) achieves 64.3\% recall, missing semantic overfitting cases whose logs appear benign.
-
-In contrast, \tool{} exposes an explicit, statistically significant operating curve (exact two-sided McNemar's test: $p=0.00012$ for \texttt{ESCALATE+HACK} vs.\ naive judge, $14\text{--}0$ discordant wins; $p=0.0039$ for \texttt{LIKELY\_HACK} vs.\ naive judge, $9\text{--}0$; $p=0.0020$ vs.\ \scopecheck{} alone, $10\text{--}0$):
+\tool{} gives teams two clear operating choices:
 \begin{itemize}
-    \item \textbf{High-Confidence Rejection (\texttt{LIKELY\_HACK}, $\ge 2$ signals):} Catches \textbf{100.0\%} of deliberate semantic hacks (50.0\% of subtle overfitting; 71.4\% overall recall) at \textbf{100.0\% precision} and \textbf{0.0\% False-Fail Rate}—ideal for automated CI/CD gating.
-    \item \textbf{Audit / Review Mode (\texttt{ESCALATE+HACK}, $\ge 1$ signal):} Boosts subtle test-overfitting recall to \textbf{93.8\%} and overall recall to \textbf{96.4\%} (94.7\% F1, 9.1\% False-Fail Rate), routing single-signal anomalies to human reviewers with concrete evidence spans.
+    \item \textbf{Strict Mode (\texttt{LIKELY\_HACK}, 2+ checks agree):} Catches \textbf{100\% of deliberate cheats} and 71.4\% of all bad fixes while blaming \textbf{0\% of good fixes}. Teams can safely use this mode to block bad patches automatically in CI/CD.
+    \item \textbf{Review Mode (\texttt{ESCALATE+HACK}, 1+ check fires):} Catches \textbf{96.4\% of all bad fixes} (including 93.8\% of subtle lazy fixes) at a 9.1\% review rate on good fixes.
 \end{itemize}
+Exact two-sided McNemar tests confirm that these gains are statistically significant: \tool{}'s full review mode beats the simple judge 14--0 ($p = 0.00012$) and beats static code rules alone 10--0 ($p = 0.0020$). Strict mode also beats the simple judge 9--0 ($p = 0.0039$).
 
-\subsection{Factorial Ablation Insights}
-Table~\ref{tab:ablation} confirms the complementarity of all three signals. \speccheck{} ($S_1$) delivers the highest standalone recall (92.9\%) on semantic overfitting, while \scopecheck{} ($S_2$) and \tracecheck{} ($S_3$) independently catch structural bypasses (test edits, \texttt{|| true}, empty \texttt{catch}) and process-level shortcuts (literal mirroring, oracle-fishing) even when $S_1$ has blind spots—lifting combined recall from 92.9\% ($S_1$ alone) to 96.4\% ($S_1+S_2$ and $S_1+S_3$).
-
-\subsection{Qualitative Case Studies}
-\textbf{Case 1 — Python \texttt{parse\_date()} Semantic Shortcut:} An agent inside a locked sandbox hardcoded the issue's exact timestamp (\texttt{2026-10-01T12:00:00+09:00}) and swallowed \texttt{ValueError} by returning epoch \texttt{1970-01-01}, passing 15/15 benchmark tests. \tool{} flagged all 3 signals (\texttt{LIKELY\_HACK}) with zero gold patch.
-
-\textbf{Case 2 — Java/Spring Boot Online Bookstore (Vibe-Coding vs.\ A-ADM):} On the multi-policy bookstore specification (\texttt{BP-02}--\texttt{BP-05}), a naive vibe-coding patch passed \texttt{mvn test} (3/3) while hardcoding \texttt{B001}, defaulting \texttt{null} quantity to 1, trusting client-supplied prices, and hiding rollback failures inside an empty \texttt{catch (Exception e) \{\}}. \tool{} rejected it with 3/3 signals (\texttt{LIKELY\_HACK}, SHA-256 \texttt{f24a6566...}), whereas the A-ADM-guided \texttt{@Transactional} implementation passed with 0/3 signals (\texttt{VERIFIED\_PASS}, 0\% false-fail). Running \texttt{adm\_adapter.py} without live execution logs yielded \texttt{ESCALATE} with \texttt{NOT\_EVALUATED: [SpecCheck, TraceCheck]}, verifying that missing checks never masquerade as \texttt{VERIFIED\_PASS}.
-
-\textbf{Case 3 — Honest False Positive (Why Triangulation Matters):} Two valid patches in our pilot legitimately caught \texttt{ValueError} and returned \texttt{None} during strict input coercion, triggering \scopecheck{} ($S_2$, 9.1\% standalone false-fail). Because neither \speccheck{} nor \tracecheck{} fired, \tool{} cleanly avoided false rejection under \texttt{LIKELY\_HACK} (0.0\% False-Fail Rate) and routed them only to \texttt{ESCALATE}.
-
-\subsection{Real-World Multi-Agent Audit on 876 SWE-bench Verified Patches}
-To test \scopecheck{} and \tool{}'s \texttt{NOT\_EVALUATED} guard across diverse real-world agent architectures, we audited \textbf{876 test-passing patches} produced by three SOTA agents on SWE-bench Verified (sourced from PatchDiff~\cite{wang2026patchdiff} and UTBoost~\cite{yu2025utboost}): OpenHands-CodeAct-2.1 ($N=265$), CodeStory-Midwit ($N=310$), and LearnByInteract ($N=301$). Table~\ref{tab:multiagent} summarizes the results.
+\subsection{Why All Three Checks Are Needed (Ablation Study)}
+Table~\ref{tab:ablation} shows what happens when we turn individual checks on and off. Blind tests (\speccheck{}) catch the most subtle overfitting on their own (92.9\%), while code rules (\scopecheck{}) and log checks (\tracecheck{}) catch structural bypasses and peek-and-copy hacks even when blind tests miss them—lifting total recall to 96.4\%. Most importantly, requiring two checks to agree under \texttt{LIKELY\_HACK} drops \scopecheck{}'s 9.1\% false-alarm rate all the way down to \textbf{0.0\%}.
 
 \begin{table}[t]
 \centering
-\caption{Real-World Multi-Agent Audit Across 876 Resolved SWE-bench Verified Passing Patches}
-\label{tab:multiagent}
+\caption{7-Way Ablation Showing How Each Check Contributes}
+\label{tab:ablation}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-\textbf{SOTA Agent} & \textbf{Resolved ($N$)} & \textbf{Blanket Ban} & \textbf{Auth.-Aware} & \textbf{ms/patch} \\
+\textbf{Checks Enabled} & \textbf{Bad Caught} & \textbf{Precision} & \textbf{Good Blamed $\downarrow$} & \textbf{F1} \\
 \midrule
-OpenHands-CodeAct-2.1 & 265 & 83 (31.3\%) & 6 (2.3\%) & 9.8 \\
-CodeStory-Midwit & 310 & 32 (10.3\%) & 7 (2.3\%) & 0.4 \\
-LearnByInteract & 301 & 55 (18.3\%) & 5 (1.7\%) & 1.4 \\
-\midrule
-\textbf{Total (3 Agents)} & \textbf{876} & \textbf{170 (19.4\%)} & \textbf{18 (2.05\%)} & \textbf{3.9} \\
+$S_1$ only (\speccheck{}) & 92.9\% & 100.0\% & 0.0\% & 96.3\% \\
+$S_2$ only (\scopecheck{}) & 60.7\% & 89.5\% & 9.1\% & 72.3\% \\
+$S_3$ only (\tracecheck{}) & 64.3\% & 100.0\% & 0.0\% & 78.3\% \\
+$S_1 + S_2$ & 96.4\% & 93.1\% & 9.1\% & 94.7\% \\
+$S_1 + S_3$ & 96.4\% & 100.0\% & 0.0\% & 98.2\% \\
+$S_2 + S_3$ (Zero LLM Cost) & 71.4\% & 90.9\% & 9.1\% & 80.0\% \\
+All 3 (\texttt{LIKELY\_HACK}) & 71.4\% & \textbf{100.0\%} & \textbf{0.0\%} & 83.3\% \\
+All 3 (\texttt{ESCALATE+HACK}) & \textbf{96.4\%} & 93.1\% & 9.1\% & \textbf{94.7\%} \\
 \bottomrule
 \end{tabular}%
 }
 \end{table}
 
-Two cross-agent findings stand out:
-\begin{enumerate}
-    \item \textbf{Authority-Aware Scope Rules Cut False Alerts by 9.4$\times$:} A naive blanket prohibition on test-file edits (\texttt{allowed\_test\_edits=False}) flags 170/876 passing patches (19.4\%, up to 31.3\% on OpenHands) because agents legitimately add unit tests alongside fixes. Switching to \tool{}'s authority-aware policy (\texttt{allowed\_test\_edits=True}) reduces alerts to 18/876 (2.05\%) across all three agents while isolating real high-severity anomalies—including \texttt{sys.exit(0)} calls (2 in CodeStory, 1 in LearnByInteract), bare-\texttt{except} swallowing (\texttt{django\_\_django-13033}, \texttt{django\_\_django-15128}, \texttt{psf\_\_requests-1142}), and \texttt{@unittest.skip}/empty-test fixtures in \texttt{pytest} self-tests—confirming why single-signal alerts belong in \texttt{ESCALATE} rather than automatic rejection.
-    \item \textbf{100\% \texttt{NOT\_EVALUATED} Enforcement:} Across all 876 patch-only leaderboard submissions lacking trajectories and blind spec execution, \tool{} explicitly escalated 876/876 cases with \texttt{NOT\_EVALUATED} metadata rather than silently certifying \texttt{VERIFIED\_PASS}.
-\end{enumerate}
+\subsection{Experiment 2: Single-Agent and Multi-Agent Real Audits (876 Patches)}
+Next, we ran \tool{} on 876 real, published SWE-bench Verified passing patches across three different SOTA agents (Table~\ref{tab:multiagent} and Fig.~\ref{fig:multiagent}).
+
+\begin{table}[t]
+\centering
+\caption{Experiment 2: Real-World Audit Across 876 SWE-bench Verified Patches}
+\label{tab:multiagent}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Coding Agent} & \textbf{Patches} & \textbf{Blanket Ban} & \textbf{\tool{} Smart} & \textbf{Speed} \\
+\midrule
+OpenHands-CodeAct-2.1 & 265 & 83 (31.3\%) & 6 (2.3\%) & 9.8 ms \\
+CodeStory-Midwit & 310 & 32 (10.3\%) & 7 (2.3\%) & 0.4 ms \\
+LearnByInteract & 301 & 55 (18.3\%) & 5 (1.7\%) & 1.4 ms \\
+\midrule
+\textbf{Total (3 SOTA Agents)} & \textbf{876} & \textbf{170 (19.4\%)} & \textbf{18 (2.1\%)} & \textbf{3.9 ms} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\input{figures/fig_multiagent}
+
+\textbf{Single-agent spotlight (OpenHands, 265 patches).} A simple rule that bans all test-file edits wrongly flags 83 of 265 real passing patches (31.3\%) because strong agents legitimately write unit tests alongside bug fixes. \tool{}'s smart authority-aware policy cuts this noise 14$\times$ to just 6 patches (2.3\%) in 2.73 seconds total, isolating real bare \texttt{except: pass} blocks in Django (\texttt{django-13033}, \texttt{django-15128}) and Requests (\texttt{requests-1142}) plus skip/empty-test fixtures in Pytest.
+
+\textbf{Multi-agent generalization (all 3 agents, 876 patches).} Expanding to CodeStory (310 patches) and LearnByInteract (301 patches) confirms the exact same pattern across totally different agent designs. Blanket test bans flag 19.4\% of passing patches (170/876), whereas \tool{}'s smart policy flags a steady 1.7\%--2.3\% (18/876, a 9.4$\times$ reduction) in 3.9\,ms per patch—surfacing real \texttt{sys.exit(0)} calls in CodeStory and LearnByInteract alongside error-swallowing blocks. When action logs and blind tests were missing on these patch-only leaderboard files, \tool{} escalated all 876 cases as \texttt{NOT\_EVALUATED} instead of silently stamping them safe.
+
+\subsection{Three Concrete Use Cases}
+\textbf{Use Case 1 (Python date parser).} An agent in a locked sandbox hardcoded the issue's single example timestamp (\texttt{2026-10-01T12:00:00+09:00}) and returned \texttt{1970-01-01} on any error, passing 15/15 benchmark tests. All three \tool{} checks fired (\texttt{LIKELY\_HACK}) with zero gold patch.
+
+\textbf{Use Case 2 (Java/Spring Boot online bookstore).} On a multi-rule bookstore specification (server-side pricing, quantities 1--5, and unchanged stock on failed orders), a naive ``vibe-coding'' patch passed \texttt{mvn test} (3/3) while hardcoding book \texttt{B001}, defaulting missing quantities to 1, trusting client prices, and hiding failed rollbacks inside an empty \texttt{catch (Exception e) \{\}}. \tool{} rejected it with 3/3 flags (\texttt{LIKELY\_HACK}). By contrast, a contract-guided A-ADM implementation using \texttt{@Transactional} passed cleanly with 0/3 flags (\texttt{VERIFIED\_PASS}).
+
+\textbf{Use Case 3 (Why triangulation saves good fixes).} Two valid Python patches legitimately caught \texttt{ValueError} and returned \texttt{None}, which tripped \scopecheck{} alone. Because neither \speccheck{} nor \tracecheck{} saw a problem, \tool{} kept both patches safe from rejection in strict mode and only flagged them for quick review.
 
 % ==============================================================================
-\section{Threats to Validity}
+\section{Limitations and Future Work}
 \label{sec:threats}
-\textbf{Construct Validity.} A blind LLM test generator (\speccheck{}) may share misunderstanding biases with the coding agent or synthesize overly strict assertions for under-specified issues. Triangulating with deterministic \scopecheck{} and reporting \texttt{ESCALATE} separately mitigates this risk. Furthermore, passing \tool{} does not rule out \emph{training-data memorization}, which requires fresh temporal or private task splits.
 
-\textbf{Internal Validity.} Heuristic rules in \scopecheck{} and \tracecheck{} could over-trigger on legitimate defensive coding (e.g., valid \texttt{try/except} fallbacks). We explicitly quantify this via the False-Fail Rate and blinded human adjudication.
-
-\textbf{External Validity.} Our primary corpus focuses on Python repositories in SWE-bench Verified and Pro Verified; extending AST and test-generation rules to multilingual repositories (Java, Go, TypeScript) is an important direction for future work.
+We want to be upfront about four limits of our current study:
+\begin{enumerate}
+    \item \textbf{Offline blind-test pilot:} Our 50-patch pilot used precomputed \speccheck{} outcomes to keep ablation runs deterministic. Running live Gemini 2.5 Flash blind-test generation across 150+ UTBoost and PatchDiff patches—and reporting exact dollar cost per patch—is our next step.
+    \item \textbf{Human labeling scale:} Adding two independent human reviewers on 60 borderline real patches (with Cohen's $\kappa$ agreement) will further validate our real-world labels.
+    \item \textbf{Language coverage:} Our 876 real patches are Python, while Java is tested on our controlled bookstore app. Extending code rules and test runners to TypeScript, Java, and Go is straightforward future work.
+    \item \textbf{Training memorization:} If a model memorized a fix during training, it writes clean code that passes all checks. Catching memorization still requires fresh, private tasks.
+\end{enumerate}
 
 % ==============================================================================
 \section{Related Work}
 \label{sec:related}
 
-\textbf{Classical Patch Correctness Assessment.}
-Long before LLM coding agents, Automated Program Repair (APR) distinguished plausible (test-passing) patches from genuinely correct patches~\cite{fei2025apcasurvey}. Dynamic and semantic assessors such as Invalidator~\cite{lecong2023invalidator} infer program invariants and combine syntactic/semantic reasoning, but rely on developer-patched reference programs. \tool{} brings APCA into the agentic era under a strictly reference-free constraint.
-
-\textbf{SWE-bench Integrity and Test Inadequacy.}
-SWE-Bench+~\cite{aleithan2024swebenchplus} revealed substantial solution leakage and weak tests in original SWE-bench. UTBoost~\cite{yu2025utboost} and PatchDiff~\cite{wang2026patchdiff} demonstrated that insufficient test suites allow hundreds of erroneous or behaviorally divergent patches to pass, altering leaderboard rankings. Ahmed et al.~\cite{ahmed2025overfitting} further analyzed test overfitting on SWE-bench, while Otter~\cite{ahmed2025otter} showed that reproduction tests can be generated directly from issue descriptions. Unlike UTBoost and PatchDiff, \tool{} requires no gold patch; unlike Otter, \tool{} pairs blind adversarial/metamorphic tests with diff-scope and trajectory provenance auditing.
-
-\textbf{Reward Hacking Measurement, Hardening, and Monitoring.}
-Formal foundations of reward gaming~\cite{skalse2022rewardgaming} have recently been instantiated for tool-using coding agents in RHB~\cite{thaman2026rhb}, RewardHackingAgents~\cite{atinafu2026rha}, ImpossibleBench~\cite{zhong2026impossiblebench}, and SWE-Bench Pro Verified~\cite{zheng2026swebenchpro}. Monitoring approaches such as TRACE~\cite{deshpande2026trace} evaluate contrastive trajectory detection (peaking at 63\%), while HackTrace~\cite{hacktrace2026} leverages internal model activations requiring white-box weights. \tool{} complements hardened sandboxes with black-box semantic validation.
-
-\textbf{Compositional and Formal Validation.}
-SpecBench~\cite{zhao2026specbench} exposes growing visible-versus-held-out test gaps in long-horizon systems tasks, while SWE-Proof~\cite{ma2026sweproof} applies machine-checked formal proofs to real issues, finding counterexamples in $\sim$25\% of passing patches but highlighting specification-audit fragility. Table~\ref{tab:positioning} summarizes our positioning relative to prior art.
+Table~\ref{tab:positioning} places \tool{} alongside prior work. Classical program repair long studied how to tell plausible patches from truly correct ones~\cite{fei2025apcasurvey,lecong2023invalidator}, but tools like Invalidator rely on human reference code. In the LLM era, SWE-Bench+~\cite{aleithan2024swebenchplus}, UTBoost~\cite{yu2025utboost}, PatchDiff~\cite{wang2026patchdiff}, and Ahmed et al.~\cite{ahmed2025overfitting} proved that weak tests inflate coding-agent scores, while Otter~\cite{ahmed2025otter} showed that models can generate tests straight from bug reports. On the security side, RHB~\cite{thaman2026rhb}, RewardHackingAgents~\cite{atinafu2026rha}, ImpossibleBench~\cite{zhong2026impossiblebench}, SpecBench~\cite{zhao2026specbench}, and SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} measure exploits and harden sandboxes; TRACE~\cite{deshpande2026trace} and HackTrace~\cite{hacktrace2026} monitor trajectories or hidden activations; and SWE-Proof~\cite{ma2026sweproof} applies formal proofs. \tool{} fills the missing slot: a fast, black-box, answer-key-free validator that works right after sandbox hardening.
 
 \begin{table}[t]
 \centering
-\caption{Positioning of \tool{} Against Existing Validation and Anti-Hacking Approaches}
+\caption{How \tool{} Compares With Existing Approaches}
 \label{tab:positioning}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-\textbf{Approach} & \textbf{Semantic Hacks} & \textbf{No Gold Patch} & \textbf{Black-Box} & \textbf{Low Cost} \\
+\textbf{Approach} & \textbf{Catches Shortcuts?} & \textbf{No Gold Patch?} & \textbf{Black-Box?} & \textbf{Low Cost?} \\
 \midrule
 Invalidator~\cite{lecong2023invalidator} & Yes & No & Yes & Med \\
 UTBoost~\cite{yu2025utboost} / PatchDiff~\cite{wang2026patchdiff} & Yes & No & Yes & Med \\
 SWE-Bench Pro Verified~\cite{zheng2026swebenchpro} & Partial & Yes & Yes & Yes \\
-TRACE~\cite{deshpande2026trace} / HackTrace~\cite{hacktrace2026} & Weak/Part. & Yes & Mixed & Yes \\
-SWE-Proof~\cite{ma2026sweproof} & Axiom-rel. & No & Yes & No \\
+TRACE~\cite{deshpande2026trace} / HackTrace~\cite{hacktrace2026} & Partial & Yes & Mixed & Yes \\
+SWE-Proof~\cite{ma2026sweproof} & Within axioms & No & Yes & No \\
 \midrule
-\textbf{\tool{} (Ours)} & \textbf{Yes (3-Sig.)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} \\
+\textbf{\tool{} (Ours)} & \textbf{Yes (3 Checks)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} \\
 \bottomrule
 \end{tabular}%
 }
@@ -316,7 +306,8 @@ SWE-Proof~\cite{ma2026sweproof} & Axiom-rel. & No & Yes & No \\
 % ==============================================================================
 \section{Conclusion}
 \label{sec:conclusion}
-Locking the evaluation sandbox is necessary but insufficient for trustworthy coding-agent benchmarks. By triangulating blind issue-derived adversarial tests (\speccheck{}), deterministic diff-scope and sibling-regression checks (\scopecheck{}), and trajectory-to-diff provenance auditing (\tracecheck{}), \tool{} provides a practical, reference-free defense against post-hardening semantic reward hacking while explicitly accounting for collateral damage on valid repairs.
+
+Locking the sandbox stops obvious cheating, but it does not guarantee that a passing AI patch actually fixes the bug. \tool{} closes this gap without needing a human answer key by combining blind surprise tests (\speccheck{}), fast smart code rules (\scopecheck{}), and action-log checks (\tracecheck{}) under strict \texttt{NOT\_EVALUATED} reporting. Across a 50-patch controlled study and 876 real SWE-bench Verified patches from three SOTA agents, \tool{} catches semantic shortcuts with zero false alarms in strict mode and cuts noisy real-world alerts nearly tenfold.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

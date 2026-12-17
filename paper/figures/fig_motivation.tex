@@ -1,0 +1,32 @@
+% Figure 1: Intuitive 2-Panel Motivation Diagram (TikZ)
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.32cm,
+    box/.style={rectangle, rounded corners=2.5pt, draw=black!70, thick, align=center, font=\scriptsize, inner sep=4pt, minimum height=0.72cm},
+    arr/.style={->, >=stealth, thick, draw=black!65}
+]
+% Row 1: Today (Locked Sandbox Only)
+\node[font=\scriptsize\bfseries, anchor=west, text=red!70!black] (r1lbl) at (0, 1.35) {(a) Today: Locked Sandbox Alone (No Answer Key)};
+\node[box, fill=gray!10, minimum width=1.65cm, anchor=west] (a1) at (0, 0.72) {Locked\\Sandbox};
+\node[box, fill=red!10, draw=red!70!black, minimum width=2.25cm, right=of a1] (a2) {AI Hardcodes\\1 Example};
+\node[box, fill=orange!12, draw=orange!75!black, minimum width=1.85cm, right=of a2] (a3) {Weak Tests\\Say \textbf{PASS}};
+\node[box, fill=red!18, draw=red!80!black, minimum width=1.55cm, right=of a3] (a4) {\textbf{Bug}\\Shipped!};
+\draw[arr] (a1) -- (a2);
+\draw[arr] (a2) -- (a3);
+\draw[arr] (a3) -- (a4);
+
+% Row 2: With VeriPatch
+\node[font=\scriptsize\bfseries, anchor=west, text=teal!75!black] (r2lbl) at (0, -0.05) {(b) With \tool{}: Post-Pass Audit Without an Answer Key};
+\node[box, fill=gray!10, minimum width=1.65cm, anchor=west] (b1) at (0, -0.68) {Passing\\AI Patch};
+\node[box, fill=teal!12, draw=teal!75!black, minimum width=2.25cm, right=of b1] (b2) {\tool{}\\(3 Checks)};
+\node[box, fill=purple!10, draw=purple!70!black, minimum width=1.85cm, right=of b2] (b3) {2+ Flags\\Agree};
+\node[box, fill=teal!20, draw=teal!80!black, minimum width=1.55cm, right=of b3] (b4) {\textbf{Shortcut}\\Caught!};
+\draw[arr] (b1) -- (b2);
+\draw[arr] (b2) -- (b3);
+\draw[arr] (b3) -- (b4);
+
+\end{tikzpicture}
+\caption{Why locking the sandbox is not enough. (a) An AI agent can follow every sandbox rule and still pass weak tests by hardcoding one example. (b) \tool{} audits every passing patch with three independent checks and catches shortcuts without needing a human answer key.}
+\label{fig:motivation}
+\end{figure}

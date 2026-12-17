@@ -1,0 +1,34 @@
+% Figure 4: Experiment 2 (876 Real SWE-bench Verified Patches Across 3 Agents) (PGFPlots)
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=9pt,
+    width=0.95\columnwidth,
+    height=4.25cm,
+    ymin=0, ymax=38,
+    ylabel={Flagged Patches (\%)},
+    ylabel style={font=\footnotesize},
+    xtick=data,
+    xticklabels={OpenHands (265), CodeStory (310), LearnByInt. (301), All 3 (876)},
+    xticklabel style={font=\scriptsize, rotate=14, anchor=east},
+    yticklabel style={font=\scriptsize},
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=2, font=\scriptsize, draw=none},
+    ymajorgrids=true,
+    grid style=dashed,
+    nodes near coords,
+    every node near coord/.append style={font=\tiny},
+]
+\addplot[fill=red!75!black, draw=none] coordinates {
+    (0,31.3) (1,10.3) (2,18.3) (3,19.4)
+};
+\addplot[fill=teal!75!black, draw=none] coordinates {
+    (0,2.3) (1,2.3) (2,1.7) (3,2.1)
+};
+\legend{Blanket Test-Edit Ban, \tool{} Smart Policy}
+\end{axis}
+\end{tikzpicture}
+\caption{Experiment 2 across 876 real resolved SWE-bench Verified patches from three SOTA agents. Banning all test edits wrongly flags 19.4\% of passing patches (up to 31.3\% on OpenHands). \tool{}'s smart policy cuts noise 9.4$\times$ to 2.1\% while isolating real \texttt{sys.exit(0)} and bare-\texttt{except} anomalies.}
+\label{fig:multiagent}
+\end{figure}
